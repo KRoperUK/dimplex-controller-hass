@@ -94,6 +94,10 @@ class LocalCapabilities:
             presets.append("away")
         if self.eco_start:
             presets.append("eco")
+        # Setback is switched by the same write the setback target uses, so it
+        # needs both halves: a toggle we could not read back would never settle (#351).
+        if self.setback_read and self.setback_write:
+            presets.append("setback")
         return presets
 
     def as_dict(self) -> dict[str, Any]:

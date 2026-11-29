@@ -23,12 +23,13 @@ and clears the others, so switching straight from `away` to `eco` works as you w
 Why a preset cannot always show what the appliance is doing:
 [Modes & presets](../use/modes.md#why-preset_mode-can-disagree-with-reality).
 
-| Preset    | Behaviour                                                                                                          |
-| --------- | ------------------------------------------------------------------------------------------------------------------ |
-| `comfort` | Clears boost, away and EcoStart — follow the schedule.                                                             |
-| `boost`   | Enables boost (default ~60 minutes, boost temperature when known).                                                 |
-| `away`    | Enables away mode at the appliance away temperature when known, clamped to the 7-18 °C the cloud accepts for Away. |
-| `eco`     | Enables EcoStart. This is the EcoStart pre-heat setting, **not** the cloud's separate Eco mode, which is unused.   |
+| Preset    | Behaviour                                                                                                               |
+| --------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `comfort` | Clears boost, away, EcoStart and setback — follow the schedule.                                                         |
+| `boost`   | Enables boost (default ~60 minutes, boost temperature when known).                                                      |
+| `away`    | Enables away mode at the appliance away temperature when known, clamped to the 7-18 °C the cloud accepts for Away.      |
+| `eco`     | Enables EcoStart. This is the EcoStart pre-heat setting, **not** the cloud's separate Eco mode, which is unused.        |
+| `setback` | Switches setback on at the setback target the appliance holds. Offered only where setback can be written and read back. |
 
 ### Actions
 
@@ -118,8 +119,15 @@ the sensors are the appliance's actual state and are the better thing to automat
 
 ## Water heater
 
-One per hot water cylinder, **read-only**: the cylinder control endpoints other than holiday
-are untested, so it offers no controls. Translation key `cylinder`.
+One per hot water cylinder. Translation key `cylinder`.
+
+**Setting the target** writes the cylinder's Normal temperature, or its Boost temperature
+while it is boosting, so the reported target reads back. The range is the app's 40–65 °C.
+These are the same APK-confirmed endpoints as
+[`dimplex.set_hot_water_temperature`](actions.md#dimplexset_hot_water_temperature), and like it they are **untested** on a real
+cylinder: if a write is refused, the error names the appliance. Hygiene temperature has no
+reported value to show, so it stays an action
+([#333](https://github.com/KRoperUK/dimplex-controller-hass/issues/333)).
 
 | State / attribute     | Description                                                           |
 | --------------------- | --------------------------------------------------------------------- |

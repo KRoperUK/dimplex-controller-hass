@@ -34,6 +34,10 @@ SETPOINT_TEMP_MAX = float(MODE_TEMP_MAX)
 # (KRoperUK/dimplex-controller-py#98); until then use the measured figures.
 AWAY_TEMP_MIN = float(getattr(_dc, "AWAY_TEMP_MIN", 7.0))
 AWAY_TEMP_MAX = float(getattr(_dc, "AWAY_TEMP_MAX", 18.0))
+# Cylinder normal/boost target bounds from the 2.29.1 app's client constants
+# (#332), shared by the water heater and dimplex.set_hot_water_temperature.
+HOT_WATER_TEMP_MIN = 40.0
+HOT_WATER_TEMP_MAX = 65.0
 
 # Physical plausibility band for ANY temperature read from the cloud. Setpoints
 # live in 7–30 °C, but ``RoomTemperature`` is an ambient reading that can
