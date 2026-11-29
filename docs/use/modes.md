@@ -96,7 +96,8 @@ match:
 2. `BOOST` set → `boost`
 3. `AWAY` set → `away`
 4. `EcoStartEnabled` → `eco`
-5. Otherwise → `comfort`
+5. `SetbackEnabled`, where the `setback` preset is offered → `setback`
+6. Otherwise → `comfort`
 
 So an appliance holding **both** boost and away reports `boost`, and one holding advance
 reports `comfort` — because advance has no preset of its own. Neither is a bug in the
@@ -117,12 +118,18 @@ triggers:
 Home Assistant treats a preset as a single mutually exclusive state, so selecting one
 engages exactly what that preset owns and clears the rest.
 
-| Preset    | Engages                       | Clears                |
-| --------- | ----------------------------- | --------------------- |
-| `comfort` | nothing — follow the schedule | boost, away, EcoStart |
-| `boost`   | boost                         | away, EcoStart        |
-| `away`    | away                          | boost, EcoStart       |
-| `eco`     | EcoStart                      | boost, away           |
+| Preset    | Engages                       | Clears                         |
+| --------- | ----------------------------- | ------------------------------ |
+| `comfort` | nothing — follow the schedule | boost, away, EcoStart, setback |
+| `boost`   | boost                         | away, EcoStart, setback        |
+| `away`    | away                          | boost, EcoStart, setback       |
+| `eco`     | EcoStart                      | boost, away, setback           |
+| `setback` | setback                       | boost, away, EcoStart          |
+
+`setback` is offered only where the appliance's setback can be both written and read back.
+It switches setback on or off at the setback target the appliance already holds; change the
+target itself with the **Setback target** number
+([#351](https://github.com/KRoperUK/dimplex-controller-hass/issues/351)).
 
 Clearing happens before engaging, so the appliance never briefly holds two conflicting
 modes.

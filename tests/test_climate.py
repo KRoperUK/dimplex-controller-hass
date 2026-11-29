@@ -11,6 +11,7 @@ from homeassistant.components.climate import (
     SERVICE_SET_TEMPERATURE,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
+    HVACMode,
 )
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -243,6 +244,57 @@ async def test_climate_set_temperature_and_presets(hass):
         set_eco.assert_awaited_once_with("hub-1", "appliance-1", True)
 
 
+def _setback_climate(hass, *, setback_enabled, eco=False):
+    from custom_components.dimplex.climate import DimplexClimate
+
+    payload = _payload(eco=eco)
+    status = payload["appliances"][0]["status"]
+    status.SetbackEnabled = setback_enabled
+    status.SetbackTemperature = 17.5
+    coordinator = SimpleNamespace(data=payload, async_request_refresh=AsyncMock())
+    api = SimpleNamespace(async_set_setback_temperature=AsyncMock(), async_set_eco_start=AsyncMock())
+    config_entry = SimpleNamespace(entry_id="test", runtime_data=SimpleNamespace(), options={})
+    climate = DimplexClimate(coordinator, config_entry, payload["appliances"][0], api)
+    climate.hass = hass
+    return climate, api
+
+
+@pytest.mark.asyncio
+async def test_setback_preset_engages_setback_at_the_held_target(hass):
+    """The setback preset switches setback on without changing its target (#351)."""
+    from dimplex_controller import SetbackStatus
+
+    climate, api = _setback_climate(hass, setback_enabled=False, eco=True)
+    assert "setback" in climate.preset_modes
+    assert climate.preset_mode == "eco"
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_preset_mode("setback")
+
+    # Presets are exclusive, so EcoStart is cleared first (#173).
+    api.async_set_eco_start.assert_awaited_once_with("hub-1", "appliance-1", False)
+    api.async_set_setback_temperature.assert_awaited_once_with(
+        "hub-1", "appliance-1", 17.5, status=SetbackStatus.ACTIVE
+    )
+    assert climate.preset_mode == "setback"
+
+
+@pytest.mark.asyncio
+async def test_leaving_the_setback_preset_switches_setback_off(hass):
+    """Comfort clears an active setback, which nothing in HA could do before (#351)."""
+    from dimplex_controller import SetbackStatus
+
+    climate, api = _setback_climate(hass, setback_enabled=True)
+    assert climate.preset_mode == "setback"
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_preset_mode("comfort")
+
+    api.async_set_setback_temperature.assert_awaited_once_with(
+        "hub-1", "appliance-1", 17.5, status=SetbackStatus.INACTIVE
+    )
+
+
 @pytest.mark.asyncio
 async def test_climate_set_temperature_clamps_to_the_entity_limits(hass):
     """An out-of-range setpoint is clamped to min/max before the first write (#294).
@@ -269,8 +321,45 @@ async def test_climate_set_temperature_clamps_to_the_entity_limits(hass):
     api.async_set_target_temperature.assert_not_awaited()
 
 
+def _stepped_climate(hass, appliance_type, model):
+    from unittest.mock import AsyncMock
+
+    from custom_components.dimplex.climate import DimplexClimate
+
+    payload = _payload()
+    payload["appliances"][0]["appliance"].ApplianceType = appliance_type
+    payload["appliances"][0]["appliance"].ApplianceModel = model
+    coordinator = SimpleNamespace(data=payload, async_request_refresh=AsyncMock())
+    api = SimpleNamespace(async_set_appliance_setpoint=AsyncMock(), async_set_target_temperature=AsyncMock())
+    config_entry = SimpleNamespace(entry_id="test", runtime_data=SimpleNamespace(), options={})
+    climate = DimplexClimate(coordinator, config_entry, payload["appliances"][0], api)
+    climate.hass = hass
+    return climate, api
+
+
 @pytest.mark.asyncio
-async def test_climate_boost_preset_ignores_the_255_sentinel(hass):
+@pytest.mark.parametrize(("requested", "written"), [(21.5, 22.0), (22.5, 23.0), (21.4, 21.0)])
+async def test_qrad_targets_move_in_whole_degrees(hass, requested, written):
+    """QRad steps and writes whole degrees, as the official app's picker does (#366)."""
+    climate, api = _stepped_climate(hass, "QRad", "QRAD200E")
+    assert climate.target_temperature_step == 1.0
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_temperature(temperature=requested)
+
+    api.async_set_appliance_setpoint.assert_awaited_once_with("hub-1", "appliance-1", written)
+
+
+@pytest.mark.asyncio
+async def test_other_families_keep_half_degrees(hass):
+    """Non-QRad heaters keep the 0.5 °C step (#366)."""
+    climate, api = _stepped_climate(hass, "Quantum", "QM100RF")
+    assert climate.target_temperature_step == 0.5
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_temperature(temperature=21.5)
+
+    api.async_set_appliance_setpoint.assert_awaited_once_with("hub-1", "appliance-1", 21.5)
     """A BoostTemperature of 255 (no target) falls back to the default boost temp (#294)."""
     from custom_components.dimplex.climate import DEFAULT_BOOST_TEMP
 
@@ -793,8 +882,68 @@ async def test_climate_turn_on_leaves_a_live_manual_mode_alone(hass):
         set_timer.assert_not_awaited()
 
 
+def _frost_cycle_climate(hass, pre_frost_modes, pre_frost_setpoint=20.0):
+    """A climate entity that saw ``pre_frost_modes`` and then a frost frame."""
+    from unittest.mock import AsyncMock
+
+    from custom_components.dimplex.climate import DimplexClimate
+
+    payload = _payload(modes=pre_frost_modes, target=pre_frost_setpoint)
+    row = payload["appliances"][0]
+    coordinator = SimpleNamespace(data=payload, async_request_refresh=AsyncMock())
+    api = SimpleNamespace(
+        async_set_frost_protect=AsyncMock(), async_set_manual=AsyncMock(), async_set_timer_mode=AsyncMock()
+    )
+    config_entry = SimpleNamespace(entry_id="test", runtime_data=SimpleNamespace(), options={})
+    climate = DimplexClimate(coordinator, config_entry, row, api)
+    climate.hass = hass
+    # The cloud engages frost protection (bit 32) and reports its 7 °C floor.
+    row["status"].ApplianceModes = FROST_FLAG
+    row["status"].ActiveSetPointTemperature = 7.0
+    with patch.object(climate, "async_write_ha_state"):
+        climate._handle_coordinator_update()
+    return climate, api
+
+
 @pytest.mark.asyncio
-async def test_climate_set_temperature_falls_back_to_schedule_rewrite(hass):
+@pytest.mark.parametrize("manual_modes", [128, 64])
+async def test_turn_on_from_frost_restores_manual(hass, manual_modes):
+    """Leaving frost re-selects the Manual hold it interrupted (#367).
+
+    Clearing frost alone drops a QRAD into User Timer, where it ignores every
+    setpoint and boost. 64 is firmware 28's Manual (#346).
+    """
+    climate, api = _frost_cycle_climate(hass, manual_modes, pre_frost_setpoint=19.0)
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
+
+    api.async_set_frost_protect.assert_awaited_once_with("hub-1", "appliance-1", enable=False)
+    api.async_set_manual.assert_awaited_once_with("hub-1", "appliance-1", temperature=19.0)
+    api.async_set_timer_mode.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_turn_on_from_frost_never_restores_the_frost_floor(hass):
+    """A 7 °C Manual setpoint engaged frost, so it is restored as 8 °C (#367)."""
+    climate, api = _frost_cycle_climate(hass, 64, pre_frost_setpoint=7.0)
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
+
+    api.async_set_manual.assert_awaited_once_with("hub-1", "appliance-1", temperature=8.0)
+
+
+@pytest.mark.asyncio
+async def test_turn_on_from_frost_leaves_a_timer_heater_on_its_timer(hass):
+    """A heater that was on User Timer before frost only has frost cleared (#367)."""
+    climate, api = _frost_cycle_climate(hass, 1)
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
+
+    api.async_set_frost_protect.assert_awaited_once_with("hub-1", "appliance-1", enable=False)
+    api.async_set_manual.assert_not_awaited()
     """An appliance that *refuses* the dedicated setpoint still gets its target."""
     from custom_components.dimplex.api import ControlRejected
 

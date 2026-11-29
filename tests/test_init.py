@@ -456,3 +456,40 @@ async def test_reload_entry_without_runtime_still_reloads(hass):
         await async_reload_entry(hass, config_entry)
 
     reload.assert_awaited_once_with("test")
+
+
+async def test_migration_re_enables_last_telemetry_disabled_by_the_integration(hass):
+    """1.1 → 1.2 re-enables Last telemetry only where the integration disabled it (#345)."""
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.dimplex import async_migrate_entry
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_ENTRY_DATA, entry_id="test", version=1, minor_version=1)
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+
+    def _register(unique_id, disabled_by):
+        return registry.async_get_or_create(
+            "sensor", DOMAIN, unique_id, config_entry=entry, disabled_by=disabled_by
+        ).entity_id
+
+    by_integration = _register("test_a1_last_telem", er.RegistryEntryDisabler.INTEGRATION)
+    by_user = _register("test_a2_last_telem", er.RegistryEntryDisabler.USER)
+    other = _register("test_a1_rated_power", er.RegistryEntryDisabler.INTEGRATION)
+
+    assert await async_migrate_entry(hass, entry) is True
+
+    assert registry.async_get(by_integration).disabled_by is None
+    assert registry.async_get(by_user).disabled_by is er.RegistryEntryDisabler.USER
+    assert registry.async_get(other).disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert (entry.version, entry.minor_version) == (1, 2)
+
+
+async def test_migration_refuses_a_newer_major_version(hass):
+    """An entry from a future major version is not downgraded."""
+    from custom_components.dimplex import async_migrate_entry
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_ENTRY_DATA, entry_id="test", version=2)
+    entry.add_to_hass(hass)
+
+    assert await async_migrate_entry(hass, entry) is False

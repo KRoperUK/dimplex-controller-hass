@@ -18,6 +18,18 @@ def test_default_room_heater_presets():
     assert "boost" in caps.climate_presets()
 
 
+def test_qrad_uses_whole_degree_steps():
+    """QRad, matched by type or by model, steps in 1 °C like the app (#366)."""
+    by_type = capabilities_for_row(SimpleNamespace(ApplianceType="QRad", ApplianceModel=None, FriendlyName="Office"))
+    by_model = capabilities_for_row(SimpleNamespace(ApplianceType=None, ApplianceModel="QRAD075E", FriendlyName="Hall"))
+    quantum = capabilities_for_row(SimpleNamespace(ApplianceType="Quantum", ApplianceModel="QM100RF", FriendlyName="H"))
+
+    assert by_type.temperature_step == 1.0
+    assert by_model.temperature_step == 1.0
+    assert quantum.temperature_step == 0.5
+    assert by_type.as_dict()["temperature_step"] == 1.0
+
+
 def test_hot_water_skips_climate():
     app = SimpleNamespace(ApplianceType="Hot Water Cylinder", ApplianceModel="X", FriendlyName="DHW")
     caps = capabilities_for_row(app)
@@ -140,7 +152,14 @@ def test_as_dict_covers_every_flag():
 
     for field in caps_mod._BOOL_FIELDS:  # noqa: SLF001
         assert field in payload
-    assert payload["climate_presets"] == ["comfort", "boost", "away", "eco"]
+    assert payload["climate_presets"] == ["comfort", "boost", "away", "eco", "setback"]
+
+
+def test_setback_preset_needs_both_read_and_write():
+    """The setback preset is offered only when it can be both switched and read back (#351)."""
+    assert "setback" in LocalCapabilities().climate_presets()
+    assert "setback" not in LocalCapabilities(setback_write=False).climate_presets()
+    assert "setback" not in LocalCapabilities(setback_read=False).climate_presets()
 
 
 def test_the_token_fallback_still_identifies_a_family():

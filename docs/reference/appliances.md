@@ -73,7 +73,8 @@ What the integration does with a cylinder:
   7-30 °C range its 45 °C target could not fit, plus room temperature, open window, EcoStart and
   setback entities. Room-heater features are now stripped from a hot water appliance unless it
   also reports a room temperature.
-- A **Water heater** entity (read-only): the app's mode and the target temperature.
+- A **Water heater** entity: the app's mode and the target temperature, which can be set
+  within 40–65 °C (untested endpoint; see [Entities](entities.md#water-heater)).
 - Sensors for hot water available (L), tank capacity, mode, hygiene recurrence and holiday
   days; binary sensors for heating, green energy and holiday. See [Entities](entities.md#water-heater).
 - **Holiday** — a switch and a **Holiday ends** date and time. `SetApplianceModeHeatPumpHwc`
@@ -141,8 +142,9 @@ Your appliance's resolved flags are in a
 
 `SetSetbackTemperature` used to be on this list. It is now written by the
 [setback target](entities.md#numbers) number entity, gated on the capability matrix's
-`setback_write` — treated as **inferred** from the app until someone confirms it against a real
-appliance.
+`setback_write`. On Quantum RF the write applies and its status byte switches setback on or off
+([#351](https://github.com/KRoperUK/dimplex-controller-hass/issues/351)); other families are still
+**inferred** from the app.
 
 Schedule writes are exposed as two actions rather than a full editor —
 [copy a schedule](actions.md#dimplexcopy_schedule) and

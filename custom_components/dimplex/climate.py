@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 from typing import Any, cast
 
+from dimplex_controller import SetbackStatus
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
@@ -28,7 +30,9 @@ from .const import (
     BOOST_FLAG,
     CONF_BOOST_DURATION,
     DEFAULT_BOOST_DURATION,
+    ECO_FLAG,
     FROST_FLAG,
+    MANUAL_FLAG,
     OPTIMISTIC_UPDATES,
     SETPOINT_TEMP_MAX,
     SETPOINT_TEMP_MIN,
@@ -48,6 +52,7 @@ PRESET_COMFORT = "comfort"
 PRESET_BOOST = "boost"
 PRESET_AWAY = "away"
 PRESET_ECO = "eco"
+PRESET_SETBACK = "setback"
 
 DEFAULT_BOOST_TEMP = 25.0
 DEFAULT_BOOST_MINUTES = DEFAULT_BOOST_DURATION
@@ -60,12 +65,14 @@ DEFAULT_AWAY_TEMP = 16.0
 _MODE_BOOST = "boost"
 _MODE_AWAY = "away"
 _MODE_ECO_START = "eco_start"
+_MODE_SETBACK = "setback"
 
 _PRESET_STATES: dict[str, frozenset[str]] = {
     PRESET_COMFORT: frozenset(),
     PRESET_BOOST: frozenset({_MODE_BOOST}),
     PRESET_AWAY: frozenset({_MODE_AWAY}),
     PRESET_ECO: frozenset({_MODE_ECO_START}),
+    PRESET_SETBACK: frozenset({_MODE_SETBACK}),
 }
 
 # Capability flag gating each state, so an unsupported one is never engaged.
@@ -73,6 +80,7 @@ _MODE_CAPABILITY: dict[str, str] = {
     _MODE_BOOST: "boost",
     _MODE_AWAY: "away",
     _MODE_ECO_START: "eco_start",
+    _MODE_SETBACK: "setback_write",
 }
 
 
@@ -217,6 +225,7 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
     """
 
     _attr_name = None  # device name is the climate entity name
+    _attr_translation_key = "heater"  # names the custom setback preset (#351)
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
@@ -225,7 +234,6 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
         | ClimateEntityFeature.TURN_OFF
     )
     _attr_hvac_modes = [HVACMode.HEAT, HVACMode.OFF]
-    _attr_target_temperature_step = 0.5
 
     def __init__(
         self,
@@ -239,6 +247,13 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
         # Values written to the appliance but not yet reflected by a poll.
         self._optimistic: dict[str, Any] = {}
         self._optimistic_updates_left = 0
+        # The Manual setpoint seen before frost protection engaged, or None when
+        # the heater was not in Manual. Clearing frost alone leaves a QRAD in
+        # User Timer, so turning on re-selects Manual from this (#367).
+        # shortcut: in memory only, so a restart while in frost falls back to
+        # clearing frost alone; persist it if that turns out to matter.
+        self._pre_frost_manual: float | None = None
+        self._remember_pre_frost_mode()
 
     @property
     def _caps(self) -> Any:
@@ -258,6 +273,11 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
         return float(self._caps.max_temp)
 
     @property
+    def target_temperature_step(self) -> float:
+        """The app's picker granularity: whole degrees on QRad (#366)."""
+        return float(self._caps.temperature_step)
+
+    @property
     def _timer_mode(self) -> int | None:
         schedules = (self.coordinator.data or {}).get("schedules") or {}
         return _timer_mode_from_schedule(schedules.get(self._appliance.ApplianceId))
@@ -269,6 +289,12 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
     @property
     def preset_modes(self) -> list[str] | None:
         return list(self._caps.climate_presets())
+
+    @property
+    def _setback_temperature(self) -> float:
+        """The setback target the appliance holds, for writes that only toggle setback."""
+        held = sane_temperature(getattr(self._status, "SetbackTemperature", None), lo=self.min_temp, hi=self.max_temp)
+        return held if held is not None else DEFAULT_AWAY_TEMP
 
     @property
     def _boost_minutes(self) -> int:
@@ -325,8 +351,28 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
                 return False
         return True
 
+    def _remember_pre_frost_mode(self) -> None:
+        """Record whether the live, non-frost mode is Manual, and its setpoint."""
+        status = self._status
+        modes = _live_modes(status)
+        if modes is None or modes & FROST_FLAG:
+            return
+        # Bit 64 is how QRAD firmware 28 holds Manual (#346).
+        if not modes & (MANUAL_FLAG | ECO_FLAG):
+            self._pre_frost_manual = None
+            return
+        setpoint = sane_temperature(
+            getattr(status, "ActiveSetPointTemperature", None), lo=SETPOINT_TEMP_MIN, hi=SETPOINT_TEMP_MAX
+        )
+        if setpoint is None:
+            setpoint = sane_temperature(
+                getattr(status, "NormalTemperature", None), lo=SETPOINT_TEMP_MIN, hi=SETPOINT_TEMP_MAX
+            )
+        self._pre_frost_manual = setpoint if setpoint is not None else 21.0
+
     def _handle_coordinator_update(self) -> None:
         """Drop optimistic values once the poll agrees, or once they expire."""
+        self._remember_pre_frost_mode()
         if self._optimistic:
             if self._optimistic_confirmed():
                 self._optimistic.clear()
@@ -450,6 +496,8 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
             return PRESET_AWAY
         if status.EcoStartEnabled:
             return PRESET_ECO
+        if getattr(status, "SetbackEnabled", None) and PRESET_SETBACK in (self.preset_modes or []):
+            return PRESET_SETBACK
         return PRESET_COMFORT
 
     @_translate_control_errors
@@ -469,8 +517,13 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
         # an unclamped value would either be refused or, on appliances without
         # setpoint support, rewrite every schedule period with it (#294).
         requested = float(temperature)
-        clamped = min(max(requested, self.min_temp), self.max_temp)
-        if clamped != requested:
+        # Service calls are not held to the entity's step, so a regulator such as
+        # Versatile Thermostat could still send 21.5 °C to a whole-degree QRad
+        # (#366). Half-up, not round()'s half-to-even, so 21.5 and 22.5 both go up.
+        step = self.target_temperature_step
+        stepped = math.floor(requested / step + 0.5) * step
+        clamped = min(max(stepped, self.min_temp), self.max_temp)
+        if clamped != stepped:
             _LOGGER.warning(
                 "Requested %.1f °C is outside the %.0f-%.0f °C range for %s; using %.1f °C",
                 requested,
@@ -516,9 +569,10 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
         """Set HVAC mode.
 
         OFF → frost protection at 7 °C, which is how the official app turns a
-        heater off, plus clearing boost/away. HEAT → clear frost protection, and
-        restore user-timer mode for appliances an earlier release parked in the
-        frost/off *timer* mode.
+        heater off, plus clearing boost/away. HEAT → clear frost protection and,
+        when the heater was in Manual before frost engaged, re-select Manual
+        (#367); otherwise restore user-timer mode for appliances an earlier
+        release parked in the frost/off *timer* mode.
         """
         hub_id = self._hub.HubId
         appliance_id = self._appliance.ApplianceId
@@ -548,9 +602,18 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
             # Off is expressed as the absence of a preset, so hold that too.
             self._hold_optimistic(hvac_mode=HVACMode.OFF, preset_mode=None)
         elif hvac_mode == HVACMode.HEAT:
+            restore_manual = self._pre_frost_manual if _is_frost_protect_active(status) else None
             if _is_frost_protect_active(status):
                 await self._api.async_set_frost_protect(hub_id, appliance_id, enable=False)
-            if _is_timer_off_like(self._timer_mode):
+            if restore_manual is not None:
+                # Clearing frost leaves the heater in User Timer, where it ignores
+                # setpoints and boost; the app leaves frost by choosing a mode, so
+                # re-select the Manual it was in (#367). A 7 °C setpoint is what
+                # engaged frost in the first place, so never restore the floor.
+                frost_floor = float(self._caps.frost_temp)
+                temperature = restore_manual if restore_manual > frost_floor else frost_floor + 1
+                await self._api.async_set_manual(hub_id, appliance_id, temperature=temperature)
+            elif _is_timer_off_like(self._timer_mode):
                 # Legacy restore: only when the appliance reports no live mode
                 # bits at all. A heater in Manual whose cached schedule still
                 # says off must be left alone — writing USER_TIMER over it is
@@ -610,6 +673,15 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
             await self._api.async_set_away(hub_id, appliance_id, temperature=fallback_temp, enable=False)
         if _MODE_ECO_START not in wanted and status and status.EcoStartEnabled:
             await self._api.async_set_eco_start(hub_id, appliance_id, False)
+        if (
+            _MODE_SETBACK not in wanted
+            and PRESET_SETBACK in allowed
+            and status
+            and getattr(status, "SetbackEnabled", None)
+        ):
+            await self._api.async_set_setback_temperature(
+                hub_id, appliance_id, self._setback_temperature, status=SetbackStatus.INACTIVE
+            )
 
         for state in wanted:
             if not getattr(caps, _MODE_CAPABILITY[state], True):
@@ -643,6 +715,12 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
                 await self._api.async_set_away(hub_id, appliance_id, temperature=away_temp, enable=True)
             elif state == _MODE_ECO_START:
                 await self._api.async_set_eco_start(hub_id, appliance_id, True)
+            elif state == _MODE_SETBACK:
+                # The setback write carries the temperature too; resend the one the
+                # appliance holds so engaging setback does not change it (#351).
+                await self._api.async_set_setback_temperature(
+                    hub_id, appliance_id, self._setback_temperature, status=SetbackStatus.ACTIVE
+                )
 
         self._hold_optimistic(preset_mode=preset_mode)
         await self.coordinator.async_request_refresh()

@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from dimplex_controller import SetbackStatus
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberEntityDescription, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature
@@ -35,11 +36,22 @@ class DimplexNumberEntityDescription(NumberEntityDescription):
     capability: str
     read_capability: str
     value_fn: Callable[[Any], float | None]
-    set_fn: Callable[[DimplexApiClient, str, str, float], Awaitable[None]]
+    set_fn: Callable[[DimplexApiClient, str, str, float, Any], Awaitable[None]]
 
 
-async def _set_setback_temperature(api: DimplexApiClient, hub_id: str, appliance_id: str, value: float) -> None:
-    await api.async_set_setback_temperature(hub_id, appliance_id, value)
+async def _set_setback_temperature(
+    api: DimplexApiClient, hub_id: str, appliance_id: str, value: float, status: Any
+) -> None:
+    # Changing the target must not switch setback on: the write carries the
+    # on/off status too, and the default was ACTIVE, which turned setback on with
+    # no way back from Home Assistant (#351). Unknown keeps that old default.
+    enabled = getattr(status, "SetbackEnabled", None)
+    await api.async_set_setback_temperature(
+        hub_id,
+        appliance_id,
+        value,
+        status=SetbackStatus.INACTIVE if enabled is False else SetbackStatus.ACTIVE,
+    )
 
 
 NUMBER_ENTITIES: tuple[DimplexNumberEntityDescription, ...] = (
@@ -48,7 +60,6 @@ NUMBER_ENTITIES: tuple[DimplexNumberEntityDescription, ...] = (
         translation_key="setback_target",
         device_class=NumberDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        native_step=0.5,
         mode=NumberMode.BOX,
         # Setback was read-only: the cloud reports SetbackTemperature and accepts
         # SetSetbackTemperature, but nothing wrote it, so it could be seen and not
@@ -119,6 +130,11 @@ class DimplexNumber(DimplexEntity, NumberEntity):
         return float(self._caps.max_temp)
 
     @property
+    def native_step(self) -> float:
+        """The app's picker granularity: whole degrees on QRad (#366)."""
+        return float(self._caps.temperature_step)
+
+    @property
     def native_value(self) -> float | None:
         """The reported value, or one written but not yet polled back."""
         if self._pending is not None:
@@ -146,6 +162,7 @@ class DimplexNumber(DimplexEntity, NumberEntity):
                 self._hub.HubId,
                 self._appliance.ApplianceId,
                 float(value),
+                self._status,
             )
         self._pending = float(value)
         self._pending_updates_left = OPTIMISTIC_UPDATES
