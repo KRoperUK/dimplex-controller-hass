@@ -83,6 +83,8 @@ class LocalCapabilities:
     min_temp: float = 7.0
     max_temp: float = 30.0
     frost_temp: float = 7.0
+    # Granularity of the app's temperature pickers; see _with_step (#366).
+    temperature_step: float = 0.5
     default_boost_minutes: int = 60
     boost_durations: tuple[int, ...] = (30, 60, 120, 180)
 
@@ -107,6 +109,7 @@ class LocalCapabilities:
             "min_temp": self.min_temp,
             "max_temp": self.max_temp,
             "frost_temp": self.frost_temp,
+            "temperature_step": self.temperature_step,
             "default_boost_minutes": self.default_boost_minutes,
             "boost_durations": list(self.boost_durations),
             "climate_presets": self.climate_presets(),
@@ -192,8 +195,9 @@ def capabilities_for_row(appliance: Any, status: Any = None, product: Any = None
     """
     if _lib_capabilities_for is not None:
         try:
-            return _cylinder_only(
-                _from_library(_lib_capabilities_for(appliance, status=status, product=product)), status
+            return _with_step(
+                _cylinder_only(_from_library(_lib_capabilities_for(appliance, status=status, product=product)), status),
+                appliance,
             )
         except Exception:
             pass
@@ -219,18 +223,35 @@ def capabilities_for_row(appliance: Any, status: Any = None, product: Any = None
     ):
         climate = True
 
-    return _cylinder_only(
-        LocalCapabilities(
-            climate=climate,
-            advance=not (hot_water and not climate),
-            hot_water=hot_water,
-            heat_pump=heat_pump,
-            hygiene=hot_water,
-            storage=storage,
-            energy_meter=storage,
+    return _with_step(
+        _cylinder_only(
+            LocalCapabilities(
+                climate=climate,
+                advance=not (hot_water and not climate),
+                hot_water=hot_water,
+                heat_pump=heat_pump,
+                hygiene=hot_water,
+                storage=storage,
+                energy_meter=storage,
+            ),
+            status,
         ),
-        status,
+        appliance,
     )
+
+
+def _with_step(caps: LocalCapabilities, appliance: Any) -> LocalCapabilities:
+    """Use whole degrees for QRad heaters.
+
+    The official app's temperature picker moves in 1 °C steps on QRad
+    (QRAD200E, QRAD075E), so a 0.5 °C step let Home Assistant — and anything
+    regulating through the entity — send targets the app never would (#366).
+    Other families keep 0.5 °C until someone checks their picker.
+    """
+    is_qrad = _normalise(getattr(appliance, "ApplianceType", None)) == "qrad" or _normalise(
+        getattr(appliance, "ApplianceModel", None)
+    ).startswith("qrad")
+    return replace(caps, temperature_step=1.0) if is_qrad else caps
 
 
 def _cylinder_only(caps: LocalCapabilities, status: Any) -> LocalCapabilities:

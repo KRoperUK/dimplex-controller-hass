@@ -45,6 +45,12 @@ heaters returned HTTP 403 and the write failed outright. The fallback is kept so
 appliance loses the ability to set a target, but on everything that accepts the dedicated
 endpoint your schedule now survives a temperature change.
 
+Targets move in the same steps as the official app's picker: **whole degrees on QRad**
+heaters, 0.5 °C on other families. A value between steps (21.5 °C sent to a QRad by an
+automation or a regulating thermostat, say) is rounded half-up to the nearest step before it
+is written ([#366](https://github.com/KRoperUK/dimplex-controller-hass/issues/366)). The
+setback target number uses the same step.
+
 The accepted range comes from the appliance capability matrix, normally **7–30 °C**. Seven
 is the frost-protection floor; the cloud's own pickers will not go below it. A setpoint
 outside the entity's own limits is clamped to them before the first write (with a log
