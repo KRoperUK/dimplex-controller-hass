@@ -23,12 +23,13 @@ and clears the others, so switching straight from `away` to `eco` works as you w
 Why a preset cannot always show what the appliance is doing:
 [Modes & presets](../use/modes.md#why-preset_mode-can-disagree-with-reality).
 
-| Preset    | Behaviour                                                                                                          |
-| --------- | ------------------------------------------------------------------------------------------------------------------ |
-| `comfort` | Clears boost, away and EcoStart — follow the schedule.                                                             |
-| `boost`   | Enables boost (default ~60 minutes, boost temperature when known).                                                 |
-| `away`    | Enables away mode at the appliance away temperature when known, clamped to the 7-18 °C the cloud accepts for Away. |
-| `eco`     | Enables EcoStart. This is the EcoStart pre-heat setting, **not** the cloud's separate Eco mode, which is unused.   |
+| Preset    | Behaviour                                                                                                               |
+| --------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `comfort` | Clears boost, away, EcoStart and setback — follow the schedule.                                                         |
+| `boost`   | Enables boost (default ~60 minutes, boost temperature when known).                                                      |
+| `away`    | Enables away mode at the appliance away temperature when known, clamped to the 7-18 °C the cloud accepts for Away.      |
+| `eco`     | Enables EcoStart. This is the EcoStart pre-heat setting, **not** the cloud's separate Eco mode, which is unused.        |
+| `setback` | Switches setback on at the setback target the appliance holds. Offered only where setback can be written and read back. |
 
 ### Actions
 

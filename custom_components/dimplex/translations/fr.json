@@ -280,6 +280,21 @@
       "holiday_end": {
         "name": "Fin des vacances"
       }
+    },
+    "climate": {
+      "heater": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "comfort": "Confort",
+              "boost": "Boost",
+              "away": "Absent",
+              "eco": "Éco",
+              "setback": "Abaissement"
+            }
+          }
+        }
+      }
     }
   },
   "issues": {
