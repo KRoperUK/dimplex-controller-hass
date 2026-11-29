@@ -6,6 +6,7 @@ import functools
 import logging
 from typing import Any, cast
 
+from dimplex_controller import SetbackStatus
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
@@ -48,6 +49,7 @@ PRESET_COMFORT = "comfort"
 PRESET_BOOST = "boost"
 PRESET_AWAY = "away"
 PRESET_ECO = "eco"
+PRESET_SETBACK = "setback"
 
 DEFAULT_BOOST_TEMP = 25.0
 DEFAULT_BOOST_MINUTES = DEFAULT_BOOST_DURATION
@@ -60,12 +62,14 @@ DEFAULT_AWAY_TEMP = 16.0
 _MODE_BOOST = "boost"
 _MODE_AWAY = "away"
 _MODE_ECO_START = "eco_start"
+_MODE_SETBACK = "setback"
 
 _PRESET_STATES: dict[str, frozenset[str]] = {
     PRESET_COMFORT: frozenset(),
     PRESET_BOOST: frozenset({_MODE_BOOST}),
     PRESET_AWAY: frozenset({_MODE_AWAY}),
     PRESET_ECO: frozenset({_MODE_ECO_START}),
+    PRESET_SETBACK: frozenset({_MODE_SETBACK}),
 }
 
 # Capability flag gating each state, so an unsupported one is never engaged.
@@ -73,6 +77,7 @@ _MODE_CAPABILITY: dict[str, str] = {
     _MODE_BOOST: "boost",
     _MODE_AWAY: "away",
     _MODE_ECO_START: "eco_start",
+    _MODE_SETBACK: "setback_write",
 }
 
 
@@ -217,6 +222,7 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
     """
 
     _attr_name = None  # device name is the climate entity name
+    _attr_translation_key = "heater"  # names the custom setback preset (#351)
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
@@ -269,6 +275,12 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
     @property
     def preset_modes(self) -> list[str] | None:
         return list(self._caps.climate_presets())
+
+    @property
+    def _setback_temperature(self) -> float:
+        """The setback target the appliance holds, for writes that only toggle setback."""
+        held = sane_temperature(getattr(self._status, "SetbackTemperature", None), lo=self.min_temp, hi=self.max_temp)
+        return held if held is not None else DEFAULT_AWAY_TEMP
 
     @property
     def _boost_minutes(self) -> int:
@@ -450,6 +462,8 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
             return PRESET_AWAY
         if status.EcoStartEnabled:
             return PRESET_ECO
+        if getattr(status, "SetbackEnabled", None) and PRESET_SETBACK in (self.preset_modes or []):
+            return PRESET_SETBACK
         return PRESET_COMFORT
 
     @_translate_control_errors
@@ -610,6 +624,15 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
             await self._api.async_set_away(hub_id, appliance_id, temperature=fallback_temp, enable=False)
         if _MODE_ECO_START not in wanted and status and status.EcoStartEnabled:
             await self._api.async_set_eco_start(hub_id, appliance_id, False)
+        if (
+            _MODE_SETBACK not in wanted
+            and PRESET_SETBACK in allowed
+            and status
+            and getattr(status, "SetbackEnabled", None)
+        ):
+            await self._api.async_set_setback_temperature(
+                hub_id, appliance_id, self._setback_temperature, status=SetbackStatus.INACTIVE
+            )
 
         for state in wanted:
             if not getattr(caps, _MODE_CAPABILITY[state], True):
@@ -643,6 +666,12 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
                 await self._api.async_set_away(hub_id, appliance_id, temperature=away_temp, enable=True)
             elif state == _MODE_ECO_START:
                 await self._api.async_set_eco_start(hub_id, appliance_id, True)
+            elif state == _MODE_SETBACK:
+                # The setback write carries the temperature too; resend the one the
+                # appliance holds so engaging setback does not change it (#351).
+                await self._api.async_set_setback_temperature(
+                    hub_id, appliance_id, self._setback_temperature, status=SetbackStatus.ACTIVE
+                )
 
         self._hold_optimistic(preset_mode=preset_mode)
         await self.coordinator.async_request_refresh()

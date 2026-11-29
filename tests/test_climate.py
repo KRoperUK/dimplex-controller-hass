@@ -243,6 +243,57 @@ async def test_climate_set_temperature_and_presets(hass):
         set_eco.assert_awaited_once_with("hub-1", "appliance-1", True)
 
 
+def _setback_climate(hass, *, setback_enabled, eco=False):
+    from custom_components.dimplex.climate import DimplexClimate
+
+    payload = _payload(eco=eco)
+    status = payload["appliances"][0]["status"]
+    status.SetbackEnabled = setback_enabled
+    status.SetbackTemperature = 17.5
+    coordinator = SimpleNamespace(data=payload, async_request_refresh=AsyncMock())
+    api = SimpleNamespace(async_set_setback_temperature=AsyncMock(), async_set_eco_start=AsyncMock())
+    config_entry = SimpleNamespace(entry_id="test", runtime_data=SimpleNamespace(), options={})
+    climate = DimplexClimate(coordinator, config_entry, payload["appliances"][0], api)
+    climate.hass = hass
+    return climate, api
+
+
+@pytest.mark.asyncio
+async def test_setback_preset_engages_setback_at_the_held_target(hass):
+    """The setback preset switches setback on without changing its target (#351)."""
+    from dimplex_controller import SetbackStatus
+
+    climate, api = _setback_climate(hass, setback_enabled=False, eco=True)
+    assert "setback" in climate.preset_modes
+    assert climate.preset_mode == "eco"
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_preset_mode("setback")
+
+    # Presets are exclusive, so EcoStart is cleared first (#173).
+    api.async_set_eco_start.assert_awaited_once_with("hub-1", "appliance-1", False)
+    api.async_set_setback_temperature.assert_awaited_once_with(
+        "hub-1", "appliance-1", 17.5, status=SetbackStatus.ACTIVE
+    )
+    assert climate.preset_mode == "setback"
+
+
+@pytest.mark.asyncio
+async def test_leaving_the_setback_preset_switches_setback_off(hass):
+    """Comfort clears an active setback, which nothing in HA could do before (#351)."""
+    from dimplex_controller import SetbackStatus
+
+    climate, api = _setback_climate(hass, setback_enabled=True)
+    assert climate.preset_mode == "setback"
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_preset_mode("comfort")
+
+    api.async_set_setback_temperature.assert_awaited_once_with(
+        "hub-1", "appliance-1", 17.5, status=SetbackStatus.INACTIVE
+    )
+
+
 @pytest.mark.asyncio
 async def test_climate_set_temperature_clamps_to_the_entity_limits(hass):
     """An out-of-range setpoint is clamped to min/max before the first write (#294).
