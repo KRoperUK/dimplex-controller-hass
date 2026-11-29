@@ -42,6 +42,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from .api import DimplexApiClient
 from .capabilities import capabilities_for_row
 from .const import (
+    ECO_FLAG,
     HYGIENE_FREQUENCY_NAMES,
     MANUAL_FLAG,
     OPTIMISTIC_UPDATES,
@@ -306,7 +307,9 @@ class DimplexOperatingModeSelect(DimplexEntity, SelectEntity):
         status = self._status
         if status is None:
             return None
-        if has_any_mode(status, MANUAL_FLAG):
+        # QRAD firmware 28 holds Manual as bit 64 (the library's ECO) — the app
+        # shows Manual, and choosing manual here reads back 64 (#346).
+        if has_any_mode(status, MANUAL_FLAG | ECO_FLAG):
             return "manual"
         if has_any_mode(status, TIMER_FLAG):
             return "timer"

@@ -21,23 +21,23 @@ advance, and the dashboard had no way to say so.
 The full bitfield, as recovered from the official app. The integration reads four of these
 and ignores the rest.
 
-| Bit | Value  | Mode                                                 | Used by the integration                                                                  |
-| --- | ------ | ---------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| 0   | 1      | `TIMER_MODE` — following the schedule                | Implicitly, as "not overridden"                                                          |
-| 1   | **2**  | **`BOOST`**                                          | :material-check: Boost active sensor, `boost` preset                                     |
-| 2   | **4**  | **`AWAY`**                                           | :material-check: Away active sensor, `away` preset                                       |
-| 3   | 8      | `HOLIDAY`                                            | No                                                                                       |
-| 4   | **16** | **`ADVANCE`**                                        | :material-check: Advance active sensor, `dimplex.set_advance`                            |
-| 5   | **32** | **`FROST_PROTECT`**                                  | :material-check: Frost protection sensor, HVAC off                                       |
-| 6   | 64     | `ECO`                                                | Decoded by the **Operating mode** sensor — see [the bit-64 probe](#the-bit-64-probe)     |
-| 7   | 128    | `MANUAL` — holding one target, ignoring the schedule | :material-check: Operating mode sensor, `manual` option of the **Operating mode** select |
-| 8   | 256    | `HYGIENE` — hot water cylinder anti-legionella cycle | No                                                                                       |
-| 9   | 512    | `STANDALONE`                                         | No                                                                                       |
-| 10  | 1024   | `SAFE_MODE`                                          | No                                                                                       |
-| 11  | 2048   | `SHUTDOWN`                                           | No                                                                                       |
-| 12  | 4096   | `COMMS`                                              | No                                                                                       |
-| 13  | 8192   | `NORMAL`                                             | No                                                                                       |
-| 14  | 16384  | `STANDBY`                                            | No                                                                                       |
+| Bit | Value  | Mode                                                 | Used by the integration                                                                                              |
+| --- | ------ | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| 0   | 1      | `TIMER_MODE` — following the schedule                | Implicitly, as "not overridden"                                                                                      |
+| 1   | **2**  | **`BOOST`**                                          | :material-check: Boost active sensor, `boost` preset                                                                 |
+| 2   | **4**  | **`AWAY`**                                           | :material-check: Away active sensor, `away` preset                                                                   |
+| 3   | 8      | `HOLIDAY`                                            | No                                                                                                                   |
+| 4   | **16** | **`ADVANCE`**                                        | :material-check: Advance active sensor, `dimplex.set_advance`                                                        |
+| 5   | **32** | **`FROST_PROTECT`**                                  | :material-check: Frost protection sensor, HVAC off                                                                   |
+| 6   | 64     | `ECO`                                                | Operating mode sensor; read as `manual` by the **Operating mode** select — see [the bit-64 probe](#the-bit-64-probe) |
+| 7   | 128    | `MANUAL` — holding one target, ignoring the schedule | :material-check: Operating mode sensor, `manual` option of the **Operating mode** select                             |
+| 8   | 256    | `HYGIENE` — hot water cylinder anti-legionella cycle | No                                                                                                                   |
+| 9   | 512    | `STANDALONE`                                         | No                                                                                                                   |
+| 10  | 1024   | `SAFE_MODE`                                          | No                                                                                                                   |
+| 11  | 2048   | `SHUTDOWN`                                           | No                                                                                                                   |
+| 12  | 4096   | `COMMS`                                              | No                                                                                                                   |
+| 13  | 8192   | `NORMAL`                                             | No                                                                                                                   |
+| 14  | 16384  | `STANDBY`                                            | No                                                                                                                   |
 
 !!! danger "Before 4.1.0 these values were wrong"
 
@@ -201,16 +201,20 @@ updates on the next status poll, while the period list waits out the cache.
 
 QRAD firmware 28 reports `ApplianceModes: 64` (`ECO`) while the official app
 shows the heater as **Manual**, with the setpoint behaving as a manual hold.
-The library maps 64 to `ECO` and 128 to `MANUAL`, and the integration follows
-the library rather than special-casing 64 in code: the **Operating mode**
-sensor reports the raw integer and the flag names faithfully, and the
-operating-mode select maps only 128 to `manual`.
+The library maps 64 to `ECO` and 128 to `MANUAL`. The **Operating mode**
+sensor follows the library and reports the raw integer and flag names
+faithfully.
 
-If you can test what bit 64 actually drives on real hardware — whether it
-heats like Manual, follows a schedule, or does something else — that result
-belongs here and in
-[#273](https://github.com/KRoperUK/dimplex-controller-hass/issues/273), and
-only then should the mapping change.
+The **Operating mode** select reads 64 as `manual`. That is the hardware result
+from [#346](https://github.com/KRoperUK/dimplex-controller-hass/issues/346): on
+QRAD200E firmware 28, 64 is reported in Manual (including after a boost ends),
+choosing `manual` from the select reads back 64 within about 20 seconds, and the
+app shows Manual throughout. Before that the select showed _unknown_ for these
+heaters.
+
+What 64 drives on other appliances is still untested. If you can probe it, that
+result belongs here and in
+[#273](https://github.com/KRoperUK/dimplex-controller-hass/issues/273).
 
 ## "Off" is frost protection
 
@@ -225,15 +229,15 @@ So after `climate.turn_off` the entity reports a **7 °C target**, `hvac_mode: o
 
 Two different things share the name, and the integration uses only one of them.
 
-|            | `EcoStartEnabled`                                                        | `ECO` (bit 64)                            |
-| ---------- | ------------------------------------------------------------------------ | ----------------------------------------- |
-| What       | A pre-heat **setting**                                                   | An appliance **mode**                     |
-| Does       | Learns the room's warm-up time and starts early so target is met on time | Unknown — never tested                    |
-| Exposed as | The `eco` preset, the **EcoStart** switch, `dimplex.set_eco_start`       | The **Operating mode** sensor (read-only) |
+|            | `EcoStartEnabled`                                                        | `ECO` (bit 64)                                                |
+| ---------- | ------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| What       | A pre-heat **setting**                                                   | An appliance **mode**                                         |
+| Does       | Learns the room's warm-up time and starts early so target is met on time | Manual hold on QRAD firmware 28; untested elsewhere           |
+| Exposed as | The `eco` preset, the **EcoStart** switch, `dimplex.set_eco_start`       | The **Operating mode** sensor; read as `manual` by the select |
 
 The `eco` preset drives **EcoStart**. The cloud's separate Eco _mode_ bit is read but never
-written: the operating-mode select deliberately does not offer it, because its behaviour
-on real hardware has not been established — see [the bit-64 probe](#the-bit-64-probe).
+written: choosing `manual` writes the `MANUAL` bit (128), and the heater decides which bit it
+reports back — see [the bit-64 probe](#the-bit-64-probe).
 
 This ambiguity is worth knowing about precisely because the new mode sensors sit next to a
 preset called `eco` that has nothing to do with the `ECO` bit.

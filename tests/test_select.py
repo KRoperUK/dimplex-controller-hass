@@ -337,13 +337,30 @@ def _operating_mode_select(modes, **overrides):
 
 
 async def test_operating_mode_reports_manual_timer_and_unknown():
-    """Live bits map to manual/timer; bit 64 is not special-cased (#298, #299)."""
+    """Live bits map to manual/timer (#298, #299)."""
     assert _operating_mode_select(128).current_option == "manual"
     assert _operating_mode_select(1).current_option == "timer"
-    # The reporter's firmware-28 Manual-as-64 frame: exposed raw elsewhere, and
-    # not guessed into manual here.
-    assert _operating_mode_select(64).current_option is None
+    assert _operating_mode_select(0).current_option is None
     assert _operating_mode_select(None).current_option is None
+
+
+async def test_operating_mode_reads_firmware_28_manual_as_manual():
+    """Bit 64 is how QRAD firmware 28 reports Manual, alone or under a boost (#346)."""
+    assert _operating_mode_select(64).current_option == "manual"
+    # Boost (2) on top of a firmware-28 Manual hold.
+    assert _operating_mode_select(66).current_option == "manual"
+
+
+async def test_operating_mode_manual_write_confirmed_by_bit_64():
+    """Choosing manual is confirmed by the 64 the heater reports back, not expired (#346)."""
+    select = _operating_mode_select(1)
+    with patch.object(select, "async_write_ha_state", MagicMock()):
+        await select.async_select_option("manual")
+    select.coordinator.data["appliances"][0]["status"].ApplianceModes = 64
+    with patch.object(select, "async_write_ha_state", MagicMock()):
+        select._handle_coordinator_update()
+    assert select._pending is None
+    assert select.current_option == "manual"
 
 
 async def test_operating_mode_manual_writes_manual_with_current_setpoint():
