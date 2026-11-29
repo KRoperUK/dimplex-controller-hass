@@ -21,6 +21,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import UNDEFINED, ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -277,6 +278,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: DimplexConfigEntry) -> b
 
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
+    return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Migrate an entry to the current config-entry version.
+
+    1.2: Last telemetry used to be disabled by default, and Home Assistant keeps
+    an entity the integration disabled that way after the default changes. It is
+    the only sign an idle appliance still reports, so re-enable it once — never
+    one the user disabled themselves (#345).
+    """
+    if entry.version > 1:
+        return False
+    if entry.minor_version < 2:
+        registry = er.async_get(hass)
+        for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
+            if reg_entry.unique_id.endswith("_last_telem") and (
+                reg_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+            ):
+                registry.async_update_entity(reg_entry.entity_id, disabled_by=None)
+        hass.config_entries.async_update_entry(entry, minor_version=2)
     return True
 
 

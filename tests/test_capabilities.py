@@ -152,7 +152,14 @@ def test_as_dict_covers_every_flag():
 
     for field in caps_mod._BOOL_FIELDS:  # noqa: SLF001
         assert field in payload
-    assert payload["climate_presets"] == ["comfort", "boost", "away", "eco"]
+    assert payload["climate_presets"] == ["comfort", "boost", "away", "eco", "setback"]
+
+
+def test_setback_preset_needs_both_read_and_write():
+    """The setback preset is offered only when it can be both switched and read back (#351)."""
+    assert "setback" in LocalCapabilities().climate_presets()
+    assert "setback" not in LocalCapabilities(setback_write=False).climate_presets()
+    assert "setback" not in LocalCapabilities(setback_read=False).climate_presets()
 
 
 def test_the_token_fallback_still_identifies_a_family():

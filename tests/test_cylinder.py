@@ -193,6 +193,44 @@ async def test_cylinder_entities(hass):
     assert not any(i.startswith("sensor.hall_hot_water") for i in ids)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("modes", "written_mode"), [(8192, "normal"), (8192 | 2, "boost")])
+async def test_water_heater_sets_the_target_for_the_running_mode(hass, modes, written_mode):
+    """The water heater writes Normal, or Boost while boosting, within 40-65 °C (#333)."""
+    from unittest.mock import AsyncMock
+
+    from homeassistant.components.water_heater import DOMAIN as WATER_HEATER_DOMAIN
+    from homeassistant.components.water_heater import SERVICE_SET_TEMPERATURE
+    from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE
+
+    payload = _payload()
+    payload["appliances"][0]["status"].ApplianceModes = modes
+    await _setup(hass, payload)
+    entity_id = "water_heater.hot_water_hot_water"
+    heater = hass.states.get(entity_id)
+    assert (heater.attributes["min_temp"], heater.attributes["max_temp"]) == (40, 65)
+
+    with (
+        patch(
+            "custom_components.dimplex.DimplexApiClient.async_set_hot_water_temperature",
+            new_callable=AsyncMock,
+        ) as set_temp,
+        patch("custom_components.dimplex.DimplexApiClient.async_get_status_data", return_value=payload),
+        patch("custom_components.dimplex.DimplexApiClient.async_get_energy_for_hubs", return_value={"energy": {}}),
+    ):
+        await hass.services.async_call(
+            WATER_HEATER_DOMAIN,
+            SERVICE_SET_TEMPERATURE,
+            {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 50},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    set_temp.assert_awaited_once_with("hub-1", "cyl-1", mode=written_mode, temperature=50.0)
+    # Held until a poll reports it, rather than snapping back to 45.
+    assert hass.states.get(entity_id).attributes["temperature"] == 50
+
+
 async def _setup(hass, payload):
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_ENTRY_DATA, entry_id="test")
     entry.add_to_hass(hass)

@@ -75,6 +75,8 @@ class DimplexFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     """Config flow for dimplex."""
 
     VERSION = 1
+    # 2: re-enable Last telemetry where an earlier release disabled it (#345).
+    MINOR_VERSION = 2
     CONNECTION_CLASS = config_entries.CONN_CLASS_CLOUD_POLL
 
     def __init__(self) -> None:

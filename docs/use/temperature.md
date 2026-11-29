@@ -58,11 +58,14 @@ warning), and the boost preset's temperature goes through the same sanity check 
 read path, so the cloud's 255 "no target" sentinel becomes the default boost temperature
 rather than a 255 °C write.
 
-!!! warning "7 °C in Manual can drop a QRAD into User Timer"
-On observed QRAD firmware, setting exactly 7 °C while in Manual moves the heater
-into User Timer on the next poll — where it then ignores setpoints and boost until
-Manual is set again (in the app, or via the **Operating mode** select). Prefer 8 °C
-and above for a low Manual hold.
+!!! warning "7 °C in Manual engages frost protection on a QRAD"
+On observed QRAD firmware, setting exactly 7 °C while in Manual makes the cloud treat it
+as the frost floor: frost protection engages and the entity reports **off**. Clearing
+frost alone would leave the heater in User Timer, where it ignores setpoints and boost,
+so turning it back on re-selects the Manual hold it was in, at 8 °C if the hold was
+7 °C ([#367](https://github.com/KRoperUK/dimplex-controller-hass/issues/367)). That
+memory is lost on a Home Assistant restart while the heater is in frost; then use the
+**Operating mode** select. Prefer 8 °C and above for a low Manual hold.
 
 ## Why "off" reports 7 °C
 
@@ -71,7 +74,9 @@ protection: a fixed 7 °C anti-freeze floor that stops pipes and rooms freezing 
 heater is otherwise dormant.
 
 So `climate.turn_off` engages frost protection, and the entity then reports a 7 °C target.
-That is correct, not a bug. `climate.turn_on` clears it again.
+That is correct, not a bug. `climate.turn_on` clears it again and, if the heater was in
+Manual before frost engaged, re-selects Manual at its previous setpoint — the app leaves
+frost the same way, by choosing a mode.
 
 Turning off also clears boost and away first, so the appliance is not left holding a
 conflicting mode. And if an appliance reports no live mode bits and an earlier release
