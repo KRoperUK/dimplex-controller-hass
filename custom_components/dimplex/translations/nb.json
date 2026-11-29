@@ -280,6 +280,21 @@
       "holiday_end": {
         "name": "Ferie slutter"
       }
+    },
+    "climate": {
+      "heater": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "comfort": "Komfort",
+              "boost": "Boost",
+              "away": "Borte",
+              "eco": "Øko",
+              "setback": "Senking"
+            }
+          }
+        }
+      }
     }
   },
   "issues": {
