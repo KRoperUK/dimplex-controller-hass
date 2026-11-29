@@ -141,8 +141,9 @@ Your appliance's resolved flags are in a
 
 `SetSetbackTemperature` used to be on this list. It is now written by the
 [setback target](entities.md#numbers) number entity, gated on the capability matrix's
-`setback_write` — treated as **inferred** from the app until someone confirms it against a real
-appliance.
+`setback_write`. On Quantum RF the write applies and its status byte switches setback on or off
+([#351](https://github.com/KRoperUK/dimplex-controller-hass/issues/351)); other families are still
+**inferred** from the app.
 
 Schedule writes are exposed as two actions rather than a full editor —
 [copy a schedule](actions.md#dimplexcopy_schedule) and

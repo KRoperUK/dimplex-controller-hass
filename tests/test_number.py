@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from dimplex_controller import SetbackStatus
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
 from homeassistant.components.number import SERVICE_SET_VALUE
 from homeassistant.const import ATTR_ENTITY_ID
@@ -120,6 +121,35 @@ async def test_setback_target_writes_through_the_adapter(hass):
 
     set_setback.assert_awaited_once()
     assert set_setback.await_args.args[:3] == ("hub-1", "appliance-1", 15.0)
+    # Setback was already on, so the write keeps it on.
+    assert set_setback.await_args.kwargs == {"status": SetbackStatus.ACTIVE}
+
+
+async def test_setback_target_write_does_not_switch_setback_on(hass):
+    """Changing the target of an inactive setback leaves it inactive (#351)."""
+    payload = _payload(setback_enabled=False)
+    await _setup(hass, payload)
+
+    entity_id = _number_entity_id(hass)
+    assert entity_id is not None
+
+    with (
+        patch(
+            "custom_components.dimplex.DimplexApiClient.async_set_setback_temperature",
+            new_callable=AsyncMock,
+        ) as set_setback,
+        _api_data_cm(payload),
+    ):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            SERVICE_SET_VALUE,
+            {ATTR_ENTITY_ID: entity_id, "value": 15.0},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    assert set_setback.await_args.args[:3] == ("hub-1", "appliance-1", 15.0)
+    assert set_setback.await_args.kwargs == {"status": SetbackStatus.INACTIVE}
 
 
 async def test_no_setback_entity_when_the_library_says_it_cannot_be_written(hass):

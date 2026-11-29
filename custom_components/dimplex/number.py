@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from dimplex_controller import SetbackStatus
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberEntityDescription, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature
@@ -35,11 +36,22 @@ class DimplexNumberEntityDescription(NumberEntityDescription):
     capability: str
     read_capability: str
     value_fn: Callable[[Any], float | None]
-    set_fn: Callable[[DimplexApiClient, str, str, float], Awaitable[None]]
+    set_fn: Callable[[DimplexApiClient, str, str, float, Any], Awaitable[None]]
 
 
-async def _set_setback_temperature(api: DimplexApiClient, hub_id: str, appliance_id: str, value: float) -> None:
-    await api.async_set_setback_temperature(hub_id, appliance_id, value)
+async def _set_setback_temperature(
+    api: DimplexApiClient, hub_id: str, appliance_id: str, value: float, status: Any
+) -> None:
+    # Changing the target must not switch setback on: the write carries the
+    # on/off status too, and the default was ACTIVE, which turned setback on with
+    # no way back from Home Assistant (#351). Unknown keeps that old default.
+    enabled = getattr(status, "SetbackEnabled", None)
+    await api.async_set_setback_temperature(
+        hub_id,
+        appliance_id,
+        value,
+        status=SetbackStatus.INACTIVE if enabled is False else SetbackStatus.ACTIVE,
+    )
 
 
 NUMBER_ENTITIES: tuple[DimplexNumberEntityDescription, ...] = (
@@ -146,6 +158,7 @@ class DimplexNumber(DimplexEntity, NumberEntity):
                 self._hub.HubId,
                 self._appliance.ApplianceId,
                 float(value),
+                self._status,
             )
         self._pending = float(value)
         self._pending_updates_left = OPTIMISTIC_UPDATES
