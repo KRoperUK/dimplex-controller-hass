@@ -269,8 +269,45 @@ async def test_climate_set_temperature_clamps_to_the_entity_limits(hass):
     api.async_set_target_temperature.assert_not_awaited()
 
 
+def _stepped_climate(hass, appliance_type, model):
+    from unittest.mock import AsyncMock
+
+    from custom_components.dimplex.climate import DimplexClimate
+
+    payload = _payload()
+    payload["appliances"][0]["appliance"].ApplianceType = appliance_type
+    payload["appliances"][0]["appliance"].ApplianceModel = model
+    coordinator = SimpleNamespace(data=payload, async_request_refresh=AsyncMock())
+    api = SimpleNamespace(async_set_appliance_setpoint=AsyncMock(), async_set_target_temperature=AsyncMock())
+    config_entry = SimpleNamespace(entry_id="test", runtime_data=SimpleNamespace(), options={})
+    climate = DimplexClimate(coordinator, config_entry, payload["appliances"][0], api)
+    climate.hass = hass
+    return climate, api
+
+
 @pytest.mark.asyncio
-async def test_climate_boost_preset_ignores_the_255_sentinel(hass):
+@pytest.mark.parametrize(("requested", "written"), [(21.5, 22.0), (22.5, 23.0), (21.4, 21.0)])
+async def test_qrad_targets_move_in_whole_degrees(hass, requested, written):
+    """QRad steps and writes whole degrees, as the official app's picker does (#366)."""
+    climate, api = _stepped_climate(hass, "QRad", "QRAD200E")
+    assert climate.target_temperature_step == 1.0
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_temperature(temperature=requested)
+
+    api.async_set_appliance_setpoint.assert_awaited_once_with("hub-1", "appliance-1", written)
+
+
+@pytest.mark.asyncio
+async def test_other_families_keep_half_degrees(hass):
+    """Non-QRad heaters keep the 0.5 °C step (#366)."""
+    climate, api = _stepped_climate(hass, "Quantum", "QM100RF")
+    assert climate.target_temperature_step == 0.5
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_temperature(temperature=21.5)
+
+    api.async_set_appliance_setpoint.assert_awaited_once_with("hub-1", "appliance-1", 21.5)
     """A BoostTemperature of 255 (no target) falls back to the default boost temp (#294)."""
     from custom_components.dimplex.climate import DEFAULT_BOOST_TEMP
 

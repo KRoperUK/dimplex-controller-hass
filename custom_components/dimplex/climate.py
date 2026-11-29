@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 from typing import Any, cast
 
 from homeassistant.components.climate import (
@@ -225,7 +226,6 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
         | ClimateEntityFeature.TURN_OFF
     )
     _attr_hvac_modes = [HVACMode.HEAT, HVACMode.OFF]
-    _attr_target_temperature_step = 0.5
 
     def __init__(
         self,
@@ -256,6 +256,11 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
     @property
     def max_temp(self) -> float:
         return float(self._caps.max_temp)
+
+    @property
+    def target_temperature_step(self) -> float:
+        """The app's picker granularity: whole degrees on QRad (#366)."""
+        return float(self._caps.temperature_step)
 
     @property
     def _timer_mode(self) -> int | None:
@@ -469,8 +474,13 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
         # an unclamped value would either be refused or, on appliances without
         # setpoint support, rewrite every schedule period with it (#294).
         requested = float(temperature)
-        clamped = min(max(requested, self.min_temp), self.max_temp)
-        if clamped != requested:
+        # Service calls are not held to the entity's step, so a regulator such as
+        # Versatile Thermostat could still send 21.5 °C to a whole-degree QRad
+        # (#366). Half-up, not round()'s half-to-even, so 21.5 and 22.5 both go up.
+        step = self.target_temperature_step
+        stepped = math.floor(requested / step + 0.5) * step
+        clamped = min(max(stepped, self.min_temp), self.max_temp)
+        if clamped != stepped:
             _LOGGER.warning(
                 "Requested %.1f °C is outside the %.0f-%.0f °C range for %s; using %.1f °C",
                 requested,

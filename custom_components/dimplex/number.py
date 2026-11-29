@@ -48,7 +48,6 @@ NUMBER_ENTITIES: tuple[DimplexNumberEntityDescription, ...] = (
         translation_key="setback_target",
         device_class=NumberDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        native_step=0.5,
         mode=NumberMode.BOX,
         # Setback was read-only: the cloud reports SetbackTemperature and accepts
         # SetSetbackTemperature, but nothing wrote it, so it could be seen and not
@@ -117,6 +116,11 @@ class DimplexNumber(DimplexEntity, NumberEntity):
     def native_max_value(self) -> float:
         """Highest value the cloud accepts, from the capability matrix."""
         return float(self._caps.max_temp)
+
+    @property
+    def native_step(self) -> float:
+        """The app's picker granularity: whole degrees on QRad (#366)."""
+        return float(self._caps.temperature_step)
 
     @property
     def native_value(self) -> float | None:
