@@ -178,9 +178,9 @@ is cleared on start.
 
 ## Numbers
 
-| Name           | Description                                                                                                                                                                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Setback target | The reduced ("setback") temperature the appliance falls back to when setback mode is active. Writing it also marks the setback ACTIVE, which is what the official app's setback control does. Translation key `setback_target`. |
+| Name           | Description                                                                                                                                                                                                                                                                                                          |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Setback target | The reduced ("setback") temperature the appliance falls back to when setback mode is active. Writing it keeps setback on or off as it already was ([#351](https://github.com/KRoperUK/dimplex-controller-hass/issues/351)); earlier releases switched setback on with every write. Translation key `setback_target`. |
 
 Created only for appliances whose capability matrix says both `setback_read` and `setback_write` —
 a write that could never be read back would leave the entity showing a stale number forever. The
