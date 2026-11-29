@@ -20,6 +20,8 @@ from .const import (
     AWAY_TEMP_MAX,
     AWAY_TEMP_MIN,
     DOMAIN,
+    HOT_WATER_TEMP_MAX,
+    HOT_WATER_TEMP_MIN,
     SCHEDULE_PROFILES,
     SETPOINT_TEMP_MAX,
     SETPOINT_TEMP_MIN,
@@ -766,7 +768,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 vol.Required(ATTR_MODE): vol.In(list(HOT_WATER_MODES)),
                 # App bounds from the 2.29.1 client constants (normal/boost
                 # 40-65C); the selector alone cannot enforce them (#332).
-                vol.Required(ATTR_TEMPERATURE): vol.All(vol.Coerce(float), vol.Range(min=40, max=65)),
+                vol.Required(ATTR_TEMPERATURE): vol.All(
+                    vol.Coerce(float), vol.Range(min=HOT_WATER_TEMP_MIN, max=HOT_WATER_TEMP_MAX)
+                ),
                 vol.Optional(ATTR_ENABLE, default=True): cv.boolean,
             }
         ),
