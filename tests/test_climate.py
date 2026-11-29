@@ -11,6 +11,7 @@ from homeassistant.components.climate import (
     SERVICE_SET_TEMPERATURE,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
+    HVACMode,
 )
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -844,8 +845,68 @@ async def test_climate_turn_on_leaves_a_live_manual_mode_alone(hass):
         set_timer.assert_not_awaited()
 
 
+def _frost_cycle_climate(hass, pre_frost_modes, pre_frost_setpoint=20.0):
+    """A climate entity that saw ``pre_frost_modes`` and then a frost frame."""
+    from unittest.mock import AsyncMock
+
+    from custom_components.dimplex.climate import DimplexClimate
+
+    payload = _payload(modes=pre_frost_modes, target=pre_frost_setpoint)
+    row = payload["appliances"][0]
+    coordinator = SimpleNamespace(data=payload, async_request_refresh=AsyncMock())
+    api = SimpleNamespace(
+        async_set_frost_protect=AsyncMock(), async_set_manual=AsyncMock(), async_set_timer_mode=AsyncMock()
+    )
+    config_entry = SimpleNamespace(entry_id="test", runtime_data=SimpleNamespace(), options={})
+    climate = DimplexClimate(coordinator, config_entry, row, api)
+    climate.hass = hass
+    # The cloud engages frost protection (bit 32) and reports its 7 °C floor.
+    row["status"].ApplianceModes = FROST_FLAG
+    row["status"].ActiveSetPointTemperature = 7.0
+    with patch.object(climate, "async_write_ha_state"):
+        climate._handle_coordinator_update()
+    return climate, api
+
+
 @pytest.mark.asyncio
-async def test_climate_set_temperature_falls_back_to_schedule_rewrite(hass):
+@pytest.mark.parametrize("manual_modes", [128, 64])
+async def test_turn_on_from_frost_restores_manual(hass, manual_modes):
+    """Leaving frost re-selects the Manual hold it interrupted (#367).
+
+    Clearing frost alone drops a QRAD into User Timer, where it ignores every
+    setpoint and boost. 64 is firmware 28's Manual (#346).
+    """
+    climate, api = _frost_cycle_climate(hass, manual_modes, pre_frost_setpoint=19.0)
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
+
+    api.async_set_frost_protect.assert_awaited_once_with("hub-1", "appliance-1", enable=False)
+    api.async_set_manual.assert_awaited_once_with("hub-1", "appliance-1", temperature=19.0)
+    api.async_set_timer_mode.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_turn_on_from_frost_never_restores_the_frost_floor(hass):
+    """A 7 °C Manual setpoint engaged frost, so it is restored as 8 °C (#367)."""
+    climate, api = _frost_cycle_climate(hass, 64, pre_frost_setpoint=7.0)
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
+
+    api.async_set_manual.assert_awaited_once_with("hub-1", "appliance-1", temperature=8.0)
+
+
+@pytest.mark.asyncio
+async def test_turn_on_from_frost_leaves_a_timer_heater_on_its_timer(hass):
+    """A heater that was on User Timer before frost only has frost cleared (#367)."""
+    climate, api = _frost_cycle_climate(hass, 1)
+
+    with patch.object(climate, "async_write_ha_state"):
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
+
+    api.async_set_frost_protect.assert_awaited_once_with("hub-1", "appliance-1", enable=False)
+    api.async_set_manual.assert_not_awaited()
     """An appliance that *refuses* the dedicated setpoint still gets its target."""
     from custom_components.dimplex.api import ControlRejected
 

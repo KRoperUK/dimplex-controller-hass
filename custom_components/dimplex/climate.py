@@ -29,7 +29,9 @@ from .const import (
     BOOST_FLAG,
     CONF_BOOST_DURATION,
     DEFAULT_BOOST_DURATION,
+    ECO_FLAG,
     FROST_FLAG,
+    MANUAL_FLAG,
     OPTIMISTIC_UPDATES,
     SETPOINT_TEMP_MAX,
     SETPOINT_TEMP_MIN,
@@ -245,6 +247,13 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
         # Values written to the appliance but not yet reflected by a poll.
         self._optimistic: dict[str, Any] = {}
         self._optimistic_updates_left = 0
+        # The Manual setpoint seen before frost protection engaged, or None when
+        # the heater was not in Manual. Clearing frost alone leaves a QRAD in
+        # User Timer, so turning on re-selects Manual from this (#367).
+        # shortcut: in memory only, so a restart while in frost falls back to
+        # clearing frost alone; persist it if that turns out to matter.
+        self._pre_frost_manual: float | None = None
+        self._remember_pre_frost_mode()
 
     @property
     def _caps(self) -> Any:
@@ -337,8 +346,28 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
                 return False
         return True
 
+    def _remember_pre_frost_mode(self) -> None:
+        """Record whether the live, non-frost mode is Manual, and its setpoint."""
+        status = self._status
+        modes = _live_modes(status)
+        if modes is None or modes & FROST_FLAG:
+            return
+        # Bit 64 is how QRAD firmware 28 holds Manual (#346).
+        if not modes & (MANUAL_FLAG | ECO_FLAG):
+            self._pre_frost_manual = None
+            return
+        setpoint = sane_temperature(
+            getattr(status, "ActiveSetPointTemperature", None), lo=SETPOINT_TEMP_MIN, hi=SETPOINT_TEMP_MAX
+        )
+        if setpoint is None:
+            setpoint = sane_temperature(
+                getattr(status, "NormalTemperature", None), lo=SETPOINT_TEMP_MIN, hi=SETPOINT_TEMP_MAX
+            )
+        self._pre_frost_manual = setpoint if setpoint is not None else 21.0
+
     def _handle_coordinator_update(self) -> None:
         """Drop optimistic values once the poll agrees, or once they expire."""
+        self._remember_pre_frost_mode()
         if self._optimistic:
             if self._optimistic_confirmed():
                 self._optimistic.clear()
@@ -530,9 +559,10 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
         """Set HVAC mode.
 
         OFF → frost protection at 7 °C, which is how the official app turns a
-        heater off, plus clearing boost/away. HEAT → clear frost protection, and
-        restore user-timer mode for appliances an earlier release parked in the
-        frost/off *timer* mode.
+        heater off, plus clearing boost/away. HEAT → clear frost protection and,
+        when the heater was in Manual before frost engaged, re-select Manual
+        (#367); otherwise restore user-timer mode for appliances an earlier
+        release parked in the frost/off *timer* mode.
         """
         hub_id = self._hub.HubId
         appliance_id = self._appliance.ApplianceId
@@ -562,9 +592,18 @@ class DimplexClimate(DimplexEntity, ClimateEntity):
             # Off is expressed as the absence of a preset, so hold that too.
             self._hold_optimistic(hvac_mode=HVACMode.OFF, preset_mode=None)
         elif hvac_mode == HVACMode.HEAT:
+            restore_manual = self._pre_frost_manual if _is_frost_protect_active(status) else None
             if _is_frost_protect_active(status):
                 await self._api.async_set_frost_protect(hub_id, appliance_id, enable=False)
-            if _is_timer_off_like(self._timer_mode):
+            if restore_manual is not None:
+                # Clearing frost leaves the heater in User Timer, where it ignores
+                # setpoints and boost; the app leaves frost by choosing a mode, so
+                # re-select the Manual it was in (#367). A 7 °C setpoint is what
+                # engaged frost in the first place, so never restore the floor.
+                frost_floor = float(self._caps.frost_temp)
+                temperature = restore_manual if restore_manual > frost_floor else frost_floor + 1
+                await self._api.async_set_manual(hub_id, appliance_id, temperature=temperature)
+            elif _is_timer_off_like(self._timer_mode):
                 # Legacy restore: only when the appliance reports no live mode
                 # bits at all. A heater in Manual whose cached schedule still
                 # says off must be left alone — writing USER_TIMER over it is
