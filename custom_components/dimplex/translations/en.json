@@ -294,6 +294,21 @@
       "holiday_end": {
         "name": "Holiday ends"
       }
+    },
+    "climate": {
+      "heater": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "comfort": "Comfort",
+              "boost": "Boost",
+              "away": "Away",
+              "eco": "Eco",
+              "setback": "Setback"
+            }
+          }
+        }
+      }
     }
   },
   "exceptions": {
